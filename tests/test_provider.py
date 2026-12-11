@@ -3,6 +3,7 @@
 import asyncio
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import httpx
@@ -40,6 +41,21 @@ def provider(tmp_path, monkeypatch):
     found = install(tmp_path, monkeypatch)
     assert found is not None, "the installed plugin must register the 'deepseek' provider"
     return found
+
+
+@pytest.fixture
+def module(provider):
+    """The plugin's provider module, as Hermes loaded it."""
+    return sys.modules[type(provider).__module__]
+
+
+@pytest.fixture(autouse=True)
+def instant_retries(request, monkeypatch):
+    """Retries wait 0 seconds in tests (Retry-After handling is tested on its own)."""
+    if "provider" in request.fixturenames:
+        mod = request.getfixturevalue("module")
+        monkeypatch.setattr(mod, "RETRY_DELAYS", (0.0, 0.0))
+        monkeypatch.setattr(mod, "RETRY_AFTER_MAX", 0.0)
 
 
 @pytest.fixture
@@ -162,7 +178,8 @@ def test_per_url_failures_keep_order_and_never_raise(keyed, requests):
     assert "username or password" in docs[3]["error"]
     assert "8192" in docs[4]["error"]
     assert "HTTP 404" in docs[5]["error"] and "no usable content" in docs[5]["error"].lower()
-    assert len(seen) == 4, "URLs DeepSeek would reject must not be sent"
+    # ok, limited (first try + 2 retries), gone (404 is not retried), ok2.
+    assert len(seen) == 6, "URLs DeepSeek would reject must not be sent; only 429/408/5xx are retried"
 
 
 def test_empty_page_is_reported_as_a_per_url_error(keyed, requests):
@@ -262,3 +279,74 @@ def test_search_rejects_a_malformed_envelope(keyed, requests):
     result = keyed.search("q")
 
     assert result["success"] is False
+
+
+def test_search_passes_the_result_date_through_when_deepseek_has_one(keyed, requests):
+    rows = [
+        {"title": "Dated", "url": "https://d.test/", "summary": "S", "date": "2026-11-03T08:00:00Z"},
+        {"title": "Undated", "url": "https://u.test/", "summary": "S", "date": None},
+    ]
+    requests(lambda r: httpx.Response(200, json={"results": rows}))
+
+    web = keyed.search("q")["data"]["web"]
+
+    assert web[0]["date"] == "2026-11-03T08:00:00Z"
+    assert "date" not in web[1]
+
+
+def test_search_retries_a_rate_limit_then_succeeds(keyed, requests):
+    replies = [deepseek_error(429, "slow down"), httpx.Response(200, json={"results": [
+        {"title": "T", "url": "https://r.test/", "summary": "S"},
+    ]})]
+    seen = requests(lambda r: replies.pop(0))
+
+    result = keyed.search("q")
+
+    assert result["success"] is True
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize("status", [400, 401, 402])
+def test_search_does_not_retry_errors_that_need_a_changed_request(keyed, requests, status):
+    seen = requests(lambda r: deepseek_error(status, "no"))
+
+    assert keyed.search("q")["success"] is False
+    assert len(seen) == 1
+
+
+def test_search_gives_up_after_the_retries(keyed, requests, module):
+    seen = requests(lambda r: deepseek_error(503, "down"))
+
+    result = keyed.search("q")
+
+    assert result["success"] is False and "HTTP 503" in result["error"]
+    assert len(seen) == module.MAX_RETRIES + 1
+
+
+def test_extract_retries_a_server_error_then_succeeds(keyed, requests):
+    replies = [deepseek_error(502, "bad gateway"), deepseek_error(408, "slow body")]
+
+    def handler(request):
+        return replies.pop(0) if replies else fetch_ok(request)
+
+    seen = requests(handler)
+
+    [doc] = extract(keyed, ["https://example.com/a"])
+
+    assert "error" not in doc
+    assert len(seen) == 3
+
+
+def test_retry_delay_honours_retry_after_up_to_a_cap(module, monkeypatch):
+    monkeypatch.setattr(module, "RETRY_DELAYS", (1.0, 3.0))
+    monkeypatch.setattr(module, "RETRY_AFTER_MAX", 10.0)
+
+    def reply(**headers):
+        return httpx.Response(429, headers=headers)
+
+    assert module._retry_delay(reply(**{"retry-after": "2"}), 0) == 2.0
+    assert module._retry_delay(reply(**{"retry-after": "600"}), 0) == 10.0
+    assert module._retry_delay(reply(), 0) == 1.0
+    assert module._retry_delay(reply(), 1) == 3.0
+    # An HTTP-date Retry-After falls back to the fixed backoff.
+    assert module._retry_delay(reply(**{"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}), 0) == 1.0

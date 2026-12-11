@@ -7,15 +7,19 @@
 Both need ``DEEPSEEK_API_KEY`` (https://platform.deepseek.com/api_keys), read through Hermes'
 secret scope. It is the same key Hermes uses for DeepSeek models.
 
-DeepSeek bills each successful request ($0.75 per 1,000) and limits each API to 5 requests a
-second per account (Fetch also per domain), so inputs the API would reject are refused here,
-before a request is made.
+DeepSeek bills each successful request ($0.75 per 1,000), so inputs the API would reject are
+refused here, before a request is made. Failed requests are not billed, so the statuses DeepSeek
+says to retry (408, 429, 5xx) are retried a couple of times before the error reaches the agent.
+
+Rate limits are per account, across all keys: Search 100 requests a second, Fetch 25 a second
+plus an unpublished per-domain limit.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -37,8 +41,13 @@ TIMEOUT = 60.0
 SEARCH_LIMIT_MAX = 50
 QUERY_MAX = 128
 URL_MAX = 8192
-# Fetch is limited to 5 requests a second per account and per domain; stay under it.
-CONCURRENCY = 3
+# Fetch allows 25 requests a second per account but also limits each domain, at a rate DeepSeek
+# does not publish; agents often read several pages from one site, so stay modest.
+CONCURRENCY = 5
+# DeepSeek's guidance: retry 408, 429 and 5xx after waiting; other 4xx need a changed request.
+MAX_RETRIES = 2
+RETRY_DELAYS = (1.0, 3.0)
+RETRY_AFTER_MAX = 10.0
 _MESSAGE_MAX = 300
 
 _BASE_HEADERS = {
@@ -83,13 +92,32 @@ def _status_error(response: httpx.Response) -> DeepSeekError:
     elif code == 404:
         hint = "DeepSeek found no usable content at this URL."
     elif code == 429:
-        hint = "Rate limit reached (5 requests a second per account, and per site for fetch); try again shortly."
+        hint = ("Rate limit reached (100 search and 25 fetch requests a second per account, "
+                "and fetch is also limited per site); try again shortly.")
     elif code in (408, 504) or code >= 500:
         hint = f"Try again later or check {STATUS_URL}."
     else:
         hint = ""
     detail = _deepseek_message(response)
     return DeepSeekError(" ".join(part for part in (f"DeepSeek returned HTTP {code}.", hint, detail) if part))
+
+
+def _retryable(response: httpx.Response) -> bool:
+    code = response.status_code
+    return code in (408, 429) or code >= 500
+
+
+def _retry_delay(response: httpx.Response, attempt: int) -> float:
+    """Seconds to wait before retry number ``attempt + 1``: DeepSeek's Retry-After when it sends
+    one in seconds (capped), otherwise the fixed backoff."""
+    header = response.headers.get("retry-after", "").strip()
+    try:
+        seconds = float(header)
+    except ValueError:
+        seconds = -1.0
+    if seconds >= 0:
+        return min(seconds, RETRY_AFTER_MAX)
+    return RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
 
 
 def _transport_error(exc: Exception) -> DeepSeekError:
@@ -145,12 +173,18 @@ def _document(url: str, body: dict[str, Any]) -> dict[str, Any]:
 
 def _hit(row: dict[str, Any], position: int) -> dict[str, Any]:
     # ``summary`` is DeepSeek's longer, model-oriented abstract; ``snippet`` is the UI blurb.
-    return {
+    hit = {
         "title": row.get("title") or "",
         "url": row["url"],
         "description": row.get("summary") or row.get("snippet") or "",
         "position": position,
     }
+    # The page's date (UTC, RFC 3339) lets the agent judge how current a result is. Hermes hands
+    # the result JSON to the model as-is, so an extra key reaches it; omitted when DeepSeek has none.
+    date = row.get("date")
+    if isinstance(date, str) and date.strip():
+        hit["date"] = date.strip()
+    return hit
 
 
 class DeepSeekWebSearchProvider(WebSearchProvider):
@@ -201,8 +235,13 @@ class DeepSeekWebSearchProvider(WebSearchProvider):
         logger.info("DeepSeek search (limit=%d)", limit)
         try:
             with httpx.Client(timeout=TIMEOUT) as client:
-                # need_content stays off: summaries are enough, and full pages cost tokens and time.
-                response = client.post(SEARCH_URL, json={"query": query, "count": limit}, headers=_headers(api_key))
+                for attempt in range(MAX_RETRIES + 1):
+                    # need_content stays off: summaries are enough, and full pages cost tokens and time.
+                    response = client.post(SEARCH_URL, json={"query": query, "count": limit}, headers=_headers(api_key))
+                    if attempt == MAX_RETRIES or not _retryable(response):
+                        break
+                    logger.info("DeepSeek search HTTP %d, retrying", response.status_code)
+                    time.sleep(_retry_delay(response, attempt))
             rows = _payload(response).get("results")
         except DeepSeekError as exc:
             return {"success": False, "error": str(exc)}
@@ -225,14 +264,20 @@ class DeepSeekWebSearchProvider(WebSearchProvider):
             problem = _url_problem(url)
             if problem:
                 return _failed(url, problem)
-            async with semaphore:
-                try:
-                    response = await client.post(FETCH_URL, json={"url": url}, headers=headers)
-                    return _document(url, _payload(response))
-                except DeepSeekError as exc:
-                    return _failed(url, str(exc))
-                except httpx.HTTPError as exc:
-                    return _failed(url, str(_transport_error(exc)))
+            try:
+                for attempt in range(MAX_RETRIES + 1):
+                    async with semaphore:
+                        response = await client.post(FETCH_URL, json={"url": url}, headers=headers)
+                    if attempt == MAX_RETRIES or not _retryable(response):
+                        break
+                    logger.info("DeepSeek fetch HTTP %d, retrying", response.status_code)
+                    # Wait outside the semaphore so other URLs keep going meanwhile.
+                    await asyncio.sleep(_retry_delay(response, attempt))
+                return _document(url, _payload(response))
+            except DeepSeekError as exc:
+                return _failed(url, str(exc))
+            except httpx.HTTPError as exc:
+                return _failed(url, str(_transport_error(exc)))
 
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             return list(await asyncio.gather(*(one(client, url) for url in urls)))

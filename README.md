@@ -37,10 +37,12 @@ It works in the CLI, Hermes Desktop, the messaging gateway, cron jobs and subage
 ## Small decisions, already made
 
 - Results carry DeepSeek's long summary (about 600 to 800 characters), falling back to the short snippet when a result has no summary. Full page text is not requested, to save tokens.
+- Each result also carries the page's `date` (UTC, RFC 3339) when DeepSeek has one, so the agent can tell how current it is.
 - Search returns at most 50 results, DeepSeek's maximum. Price is per request, not per result.
 - Queries longer than 128 characters, DeepSeek's limit, are refused with a message asking the agent to shorten them. No request is sent, so nothing is billed.
 - Only `http://` and `https://` URLs of up to 8,192 characters, without a username or password, are sent to Fetch. Anything else is refused before a request is made.
-- Several URLs are read in parallel, 3 at a time, to stay under DeepSeek's limit of 5 requests a second.
+- Several URLs are read in parallel, 5 at a time. Fetch allows 25 requests a second per account, but also limits each site at an unpublished rate, and agents often read several pages from one site.
+- Rate limits (429), slow request bodies (408) and server errors (5xx) are retried up to twice, waiting 1 then 3 seconds, or DeepSeek's `Retry-After` up to 10 seconds. Failed requests are not billed, so retries cost nothing. Other errors are returned at once, since retrying them without changing the request would fail again.
 - DeepSeek's query operators work as written: `site:`, `-site:`, `"exact phrase"`, `-term`, `lang:zh,en`, `after:2025-01-01`, `before:2026-06-01`.
 - Errors say what to do next: check the key, top up the balance, wait out the rate limit, or check DeepSeek's status page.
 - Each request times out after 60 seconds.
@@ -119,7 +121,7 @@ The plugin depends only on `httpx`, which Hermes already ships.
 ## Limits
 
 - Both search and fetch need a DeepSeek key with a positive balance.
-- DeepSeek allows 5 search and 5 fetch requests a second per account, across all your keys. Fetch is also limited per site, so many URLs from one site can hit a rate limit.
+- DeepSeek allows 100 search and 25 fetch requests a second per account, across all your keys. Fetch is also limited per site, so many URLs from one site can still hit a rate limit after the retries.
 - Pages behind a login, a paywall, a bot wall, or DeepSeek's security policy come back as a per-page error, not a crash.
 - DeepSeek has no batch fetch endpoint, so a long list of URLs is read a few at a time.
 

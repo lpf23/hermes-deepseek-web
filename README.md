@@ -11,7 +11,7 @@
   Hermes DeepSeek Web plugs [DeepSeek Search & Fetch](https://api-docs.deepseek.com/guides/search) into the `web_search` and `web_extract` tools Hermes already has.
   Search returns ranked results with model-ready summaries. Fetch returns any page as Markdown.
 
-  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.1.0</sub>
+  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.2.0</sub>
 
   <br /><br />
 
@@ -37,13 +37,17 @@ It works in the CLI, Hermes Desktop, the messaging gateway, cron jobs and subage
 ## Small decisions, already made
 
 - Results carry DeepSeek's long summary (about 600 to 800 characters), falling back to the short snippet when a result has no summary. Full page text is not requested, to save tokens.
+- Each result also carries its publication date, `date` (UTC, RFC 3339), when DeepSeek knows it, so the agent can tell how current the result is.
 - Search returns at most 50 results, DeepSeek's maximum. Price is per request, not per result.
 - Queries longer than 128 characters, DeepSeek's limit, are refused with a message asking the agent to shorten them. No request is sent, so nothing is billed.
 - Only `http://` and `https://` URLs of up to 8,192 characters, without a username or password, are sent to Fetch. Anything else is refused before a request is made.
-- Several URLs are read in parallel, 3 at a time, to stay under DeepSeek's limit of 5 requests a second.
+- Several URLs are read in parallel, 5 at a time. Fetch allows 25 requests a second per account, but also limits each site at an unpublished rate, and agents often read several pages from one site.
+- Rate limits (429), slow request bodies (408), server errors (5xx) and failed connections are retried up to twice, waiting about 1 then 3 seconds, or DeepSeek's `Retry-After` up to 10 seconds. Each wait is lengthened by a random 0 to 50%, so pages rate-limited together don't all retry at the same moment. Failed requests are not billed, so retries cost nothing. Other errors, including a response that timed out, are returned at once.
+- If the error is still there after the retries, the message says how many tries were made, so the agent waits instead of trying again straight away.
+- A stopped agent (`/stop`) ends any wait at once and sends no further requests.
 - DeepSeek's query operators work as written: `site:`, `-site:`, `"exact phrase"`, `-term`, `lang:zh,en`, `after:2025-01-01`, `before:2026-06-01`.
 - Errors say what to do next: check the key, top up the balance, wait out the rate limit, or check DeepSeek's status page.
-- Each request times out after 60 seconds.
+- Each request times out after 60 seconds. One search or extract call, retries and waits included, finishes within 100 seconds: requests are cut short and retries skipped to fit. That stays under Hermes' `web.extract_timeout` (120 seconds by default), which would otherwise discard every page of a slow extract call, including pages already fetched. URLs still waiting their turn when the time runs out come back with an error asking the agent to extract them again on their own. If you lower `web.extract_timeout` below about 110 seconds, lower `CALL_BUDGET` in `provider.py` to match.
 
 ## Make it yours
 
@@ -119,7 +123,7 @@ The plugin depends only on `httpx`, which Hermes already ships.
 ## Limits
 
 - Both search and fetch need a DeepSeek key with a positive balance.
-- DeepSeek allows 5 search and 5 fetch requests a second per account, across all your keys. Fetch is also limited per site, so many URLs from one site can hit a rate limit.
+- DeepSeek allows 100 search and 25 fetch requests a second per account, across all your keys. Fetch is also limited per site, so many URLs from one site can still hit a rate limit after the retries.
 - Pages behind a login, a paywall, a bot wall, or DeepSeek's security policy come back as a per-page error, not a crash.
 - DeepSeek has no batch fetch endpoint, so a long list of URLs is read a few at a time.
 

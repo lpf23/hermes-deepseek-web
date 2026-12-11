@@ -1,5 +1,5 @@
 name: hermes-deepseek-web
-version: "0.1.0"
+version: "0.2.0"
 description: "DeepSeek web backend: web_search through DeepSeek Search and web_extract through DeepSeek Fetch, both on api.deepseek.com with DEEPSEEK_API_KEY. Unofficial; not affiliated with DeepSeek."
 author: Adolanium
 license: MIT

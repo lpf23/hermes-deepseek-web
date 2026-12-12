@@ -14,7 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.11', '3.13']
+        # Hermes marks its core dependencies python_version >= '3.14' at both pins.
+        python: ['3.14']
         hermes:
           - { label: 'floor v0.21.6', ref: 818c13be1dc4fd28987e1e881a9408224afd4535 }
           - { label: 'v0.22.2', ref: d923a5eb487a17c0a68801bba9ef0f56c81040a8 }
@@ -36,7 +37,9 @@ jobs:
       - name: Prepare isolated Hermes environment
         run: |
           python -m venv "$RUNNER_TEMP/hermes-test-venv"
-          "$RUNNER_TEMP/hermes-test-venv/bin/python" -m pip install -e "$GITHUB_WORKSPACE/hermes[dev]"
+          "$RUNNER_TEMP/hermes-test-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/hermes-test-venv/bin/python" -m pip install -e "$GITHUB_WORKSPACE/hermes"
+          "$RUNNER_TEMP/hermes-test-venv/bin/python" -m pip install --group "$GITHUB_WORKSPACE/hermes/pyproject.toml:dev"
           echo "HERMES_SOURCE=$GITHUB_WORKSPACE/hermes" >> "$GITHUB_ENV"
           echo "HERMES_PYTHON=$RUNNER_TEMP/hermes-test-venv/bin/python" >> "$GITHUB_ENV"
           echo "HERMES_HOME=$RUNNER_TEMP/hermes-test-profile" >> "$GITHUB_ENV"

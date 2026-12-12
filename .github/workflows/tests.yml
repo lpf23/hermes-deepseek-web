@@ -18,7 +18,7 @@ jobs:
         python: ['3.14']
         hermes:
           - { label: 'floor v0.21.6', ref: 818c13be1dc4fd28987e1e881a9408224afd4535 }
-          - { label: 'v0.22.2', ref: d923a5eb487a17c0a68801bba9ef0f56c81040a8 }
+          - { label: 'v1.0.2', ref: 750c82d8c6ea29fe0d431cd71d4baef86692eb64 }
     name: Python ${{ matrix.python }} · Hermes ${{ matrix.hermes.label }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

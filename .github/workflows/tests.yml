@@ -18,7 +18,7 @@ jobs:
         python: ['3.14']
         hermes:
           - { label: 'floor v0.21.6', ref: 818c13be1dc4fd28987e1e881a9408224afd4535 }
-          - { label: 'v0.22.2', ref: d923a5eb487a17c0a68801bba9ef0f56c81040a8 }
+          - { label: 'v1.0.2', ref: 750c82d8c6ea29fe0d431cd71d4baef86692eb64 }
     name: Python ${{ matrix.python }} · Hermes ${{ matrix.hermes.label }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -36,10 +36,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Prepare isolated Hermes environment
         run: |
-          python -m venv "$RUNNER_TEMP/hermes-test-venv"
-          "$RUNNER_TEMP/hermes-test-venv/bin/python" -m pip install --upgrade pip
-          "$RUNNER_TEMP/hermes-test-venv/bin/python" -m pip install -e "$GITHUB_WORKSPACE/hermes"
-          "$RUNNER_TEMP/hermes-test-venv/bin/python" -m pip install --group "$GITHUB_WORKSPACE/hermes/pyproject.toml:dev"
+          # Install Hermes exactly as its uv.lock records, overrides included: from v1.0 its
+          # dependencies conflict under plain pip (Pillow 13 vs browser-harness's Pillow 12.3 pin).
+          python -m pip install uv
+          (cd "$GITHUB_WORKSPACE/hermes" && UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/hermes-test-venv" uv sync --frozen --group dev --python "$(command -v python)")
           echo "HERMES_SOURCE=$GITHUB_WORKSPACE/hermes" >> "$GITHUB_ENV"
           echo "HERMES_PYTHON=$RUNNER_TEMP/hermes-test-venv/bin/python" >> "$GITHUB_ENV"
           echo "HERMES_HOME=$RUNNER_TEMP/hermes-test-profile" >> "$GITHUB_ENV"

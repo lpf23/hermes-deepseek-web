@@ -99,7 +99,7 @@ Check the plugin the same way the catalog does:
 hermes plugins validate . --install-deps
 ```
 
-CI runs both on every push, against Hermes 0.21.6 and 0.22.2 on Python 3.11 and 3.13.
+CI runs both on every push, against Hermes 0.21.6 and 1.0.2 on Python 3.14.
 
 ## Privacy you can explain in one breath
 
@@ -115,8 +115,10 @@ Hermes web_search / web_extract  →  api.deepseek.com (DeepSeek)  →  the resu
 
 | Hermes Agent | Python | Status |
 | --- | --- | --- |
-| 0.22.2 | 3.11, 3.13, 3.14 | Tested in CI and by hand |
-| 0.21.6 (minimum) | 3.11, 3.13 | Tested in CI |
+| 1.0.2 | 3.14 | Tested in CI |
+| 0.21.6 (minimum) | 3.14 | Tested in CI |
+
+Hermes's own core dependencies need Python 3.14 at both versions, so older Pythons aren't tested.
 
 The plugin depends only on `httpx`, which Hermes already ships.
 

@@ -4,7 +4,7 @@
 
 This repo (`lpf23/hermes-deepseek-web`) is a **fork** of `Adolanium/hermes-deepseek-web`. The fork's changes are the 0.2.0 rate-limit, retry and dates work and the CI setup. Keep Adolanium's credits: the copyright line in `LICENSE`, `author` and `homepage` in `plugin.yaml`, and the README's attribution. PRs go to this fork, not upstream, unless the maintainer asks.
 
-Installs are pinned to a full commit SHA (`--ref`), so a merge to `main` changes no installed copy until it is reinstalled.
+Installs use `hermes plugins install lpf23/hermes-deepseek-web` (no `--ref`), so they track `main`. An installed copy moves to the newest `main` when `hermes plugins update hermes-deepseek-web` runs, or on its own if the profile turned on `plugins.auto_apply` (off by default; otherwise the gateway only checks once a day and logs that an update exists). **Treat every merge to `main` as able to reach production.**
 
 ## Layout
 
@@ -75,4 +75,4 @@ HERMES_SOURCE=../hermes HERMES_PYTHON=../hermes-venv/bin/python HERMES_HOME=$(mk
 - Work on a branch and push it; the maintainer reviews and merges the PR. Don't merge, and don't push to `main`.
 - Before pushing: tests and validation pass on both Hermes pins, and `ruff check --select F,E9,B` is clean.
 - A behaviour change updates the README (it documents costs, limits and privacy) and, for a release, `version` in both `plugin.yaml` and `provider.py`.
-- Hermes CLI commands in docs and instructions are written as plain `hermes …` (the maintainer's shell wraps it), e.g. `hermes plugins install lpf23/hermes-deepseek-web --ref <full SHA> --enable`.
+- Hermes CLI commands in docs and instructions are written as plain `hermes …` (the maintainer's shell wraps it), e.g. `hermes plugins update hermes-deepseek-web`.

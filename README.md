@@ -54,8 +54,10 @@ It works in the CLI, Hermes Desktop, the messaging gateway, cron jobs and subage
 ### Install
 
 ```sh
-hermes plugins install Adolanium/hermes-deepseek-web
+hermes plugins install lpf23/hermes-deepseek-web
 ```
+
+This is a fork of [Adolanium/hermes-deepseek-web](https://github.com/Adolanium/hermes-deepseek-web), with the 0.2.0 rate-limit, retry and date fixes.
 
 The installer asks for `DEEPSEEK_API_KEY` unless Hermes already has it.
 

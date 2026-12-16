@@ -1,0 +1,54 @@
+#!/bin/bash
+# Git pre-commit hook: refuse commits whose staged changes look like they contain a secret.
+# Turn it on once per clone: git config core.hooksPath .githooks
+# .githooks/secret-patterns holds the same patterns as .claude/hooks/guard.sh; change both
+# together. Matches are reported by file and
+# line only, so a key never ends up in a terminal or a log.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+export LC_ALL=C GIT_LITERAL_PATHSPECS=1
+
+patterns=.githooks/secret-patterns
+if ! [[ -s $patterns ]]; then
+  echo "pre-commit: $patterns is missing or empty, so nothing can be checked. Commit stopped." >&2
+  exit 1
+fi
+
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+git diff --cached --name-only --no-renames --diff-filter=d -z > "$list"
+
+bad=0
+while IFS= read -r -d '' f; do
+  case "${f##*/}" in
+    *.env.example) ;;
+    .env|*.env|*.pem|*.key|app-password|restic-password)
+      echo "pre-commit: $f is a secrets file" >&2
+      bad=1 ;;
+  esac
+  # Keep only added lines, as "<new line number>:<text>", then match the text.
+  added=$(git diff --cached -U0 --no-color --no-ext-diff --no-textconv --no-renames -- "$f" |
+    awk '/^@@ /  { split($3, a, /[+,]/); n = a[2]; hunk = 1; next }
+         hunk && /^\+/ { print n ":" substr($0, 2); n++ }')
+  [[ -n $added ]] || continue
+  rc=0
+  hits=$(cut -d: -f2- <<<"$added" | grep -nE -f "$patterns" | cut -d: -f1) || rc=$?
+  if (( rc > 1 )); then
+    echo "pre-commit: could not check $f. Commit stopped." >&2
+    exit 1
+  fi
+  for i in $hits; do
+    echo "pre-commit: possible secret at $f:$(sed -n "${i}p" <<<"$added" | cut -d: -f1)" >&2
+    bad=1
+  done
+done < "$list"
+
+if (( bad )); then
+  cat >&2 <<'MSG'
+
+Commit stopped. Take the value out, then stage the file again.
+If it's a real key that was ever pushed, rotate it as well.
+If it's a false alarm: git commit --no-verify
+MSG
+  exit 1
+fi

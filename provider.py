@@ -23,6 +23,7 @@ import asyncio
 import logging
 import random
 import time
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any, Union
 from urllib.parse import urlsplit
 
@@ -33,7 +34,7 @@ from agent.web_search_provider import WebSearchProvider
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 KEY_ENV = "DEEPSEEK_API_KEY"
 KEY_URL = "https://platform.deepseek.com/api_keys"
 TOP_UP_URL = "https://platform.deepseek.com/top_up"
@@ -42,6 +43,7 @@ SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
 FETCH_URL = "https://api.deepseek.com/v1/tools/fetch"
 
 TIMEOUT = 60.0
+SEARCH_LIMIT_DEFAULT = 5
 SEARCH_LIMIT_MAX = 50
 QUERY_MAX = 128
 URL_MAX = 8192
@@ -83,8 +85,23 @@ def _api_key() -> str:
     return (get_secret(KEY_ENV, "") or "").strip()
 
 
+def _limit(value: Any) -> int:
+    """The result count to ask for: 1-50, with 0, ``None`` or anything that isn't a number meaning 5."""
+    try:
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):
+        count = 0
+    return max(1, min(count or SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX))
+
+
 def _headers(api_key: str) -> dict[str, str]:
     return {**_BASE_HEADERS, "Authorization": f"Bearer {api_key}"}
+
+
+def _client_options() -> dict[str, Any]:
+    """Keyword arguments for every ``httpx`` client. The jar refuses all cookies, so nothing
+    DeepSeek or a CDN in front of it sets can tie one request to the next."""
+    return {"timeout": TIMEOUT, "cookies": CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))}
 
 
 def _interrupted() -> bool:
@@ -378,11 +395,11 @@ class DeepSeekWebSearchProvider(WebSearchProvider):
                 f"DeepSeek search queries are limited to {QUERY_MAX} characters; this one has {len(query)}. "
                 "Shorten it and search again."
             )}
-        limit = max(1, min(int(limit or 5), SEARCH_LIMIT_MAX))
+        limit = _limit(limit)
         logger.info("DeepSeek search (limit=%d)", limit)
         deadline = time.monotonic() + CALL_BUDGET
         try:
-            with httpx.Client(timeout=TIMEOUT) as client:
+            with httpx.Client(**_client_options()) as client:
                 # need_content stays off: summaries are enough, and full pages cost tokens and time.
                 outcome, attempts = _send(client, SEARCH_URL, {"query": query, "count": limit},
                                           _headers(api_key), deadline, "search")
@@ -417,5 +434,5 @@ class DeepSeekWebSearchProvider(WebSearchProvider):
             except DeepSeekError as exc:
                 return _failed(url, str(exc))
 
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        async with httpx.AsyncClient(**_client_options()) as client:
             return list(await asyncio.gather(*(one(client, url) for url in urls)))

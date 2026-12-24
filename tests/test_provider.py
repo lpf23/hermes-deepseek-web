@@ -11,6 +11,10 @@ import pytest
 
 PLUGIN = "hermes-deepseek-web"
 KEY = "sk-deepseek-test-0123456789"
+SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
+# One cookie for the API host and one for the whole domain, as a CDN would set it.
+SET_COOKIES = [("set-cookie", "session=abc; Path=/"),
+               ("set-cookie", "__cf_bm=xyz; Path=/; Domain=.deepseek.com; Secure; HttpOnly")]
 
 
 def install(tmp_path, monkeypatch, web=None):
@@ -248,6 +252,18 @@ def test_search_clamps_the_limit_to_deepseeks_range(keyed, requests):
     keyed.search("q", limit=0)
 
     assert [json.loads(r.content)["count"] for r in seen] == [50, 5]
+
+
+@pytest.mark.parametrize("limit,count", [
+    ("7", 7), (7.9, 7), ("abc", 5), (float("nan"), 5), (float("inf"), 5), ([], 5), ({}, 5), ([3], 5),
+    ({"n": 3}, 5), (None, 5), ("0", 5), ("-2", 1), (-3, 1), (True, 1), (10**30, 50),
+], ids=repr)
+def test_search_copes_with_any_limit(keyed, requests, limit, count):
+    """The limit comes from the model's tool call, so it can be anything JSON allows."""
+    seen = requests(lambda r: httpx.Response(200, json={"results": []}))
+
+    assert keyed.search("q", limit=limit) == {"success": True, "data": {"web": []}}
+    assert [json.loads(r.content)["count"] for r in seen] == [count]
 
 
 def test_search_refuses_queries_deepseek_would_reject(keyed, requests):
@@ -515,6 +531,52 @@ def test_queued_urls_are_skipped_once_the_call_budget_is_spent(keyed, requests, 
 
     assert all("ran out of time" in doc["error"] for doc in docs)
     assert seen == []
+
+
+def test_the_sync_client_never_stores_a_cookie(module, requests):
+    seen = requests(lambda r: httpx.Response(200, headers=SET_COOKIES, json={}))
+
+    with httpx.Client(**module._client_options()) as client:
+        client.post(SEARCH_URL, json={})
+        client.post(SEARCH_URL, json={})
+        assert len(client.cookies.jar) == 0
+
+    assert len(seen) == 2 and "cookie" not in seen[1].headers
+
+
+def test_the_async_client_never_stores_a_cookie(module, requests):
+    seen = requests(lambda r: httpx.Response(200, headers=SET_COOKIES, json={}))
+
+    async def run():
+        async with httpx.AsyncClient(**module._client_options()) as client:
+            await client.post(SEARCH_URL, json={})
+            await client.post(SEARCH_URL, json={})
+            return len(client.cookies.jar)
+
+    assert asyncio.run(run()) == 0
+    assert len(seen) == 2 and "cookie" not in seen[1].headers
+
+
+def test_a_retried_search_sends_no_cookie_back(keyed, requests):
+    replies = [httpx.Response(429, headers=SET_COOKIES), httpx.Response(200, json={"results": []})]
+    seen = requests(lambda r: replies.pop(0))
+
+    assert keyed.search("q")["success"] is True
+    assert len(seen) == 2 and "cookie" not in seen[1].headers
+
+
+def test_extract_sends_no_cookie_back(keyed, requests, module):
+    """More URLs than fetch slots, so the later requests go out after cookies were offered."""
+    def handler(request):
+        return httpx.Response(200, headers=SET_COOKIES, content=fetch_ok(request).content)
+
+    seen = requests(handler)
+    urls = [f"https://example.com/{i}" for i in range(module.CONCURRENCY + 3)]
+
+    docs = extract(keyed, urls)
+
+    assert all("error" not in doc for doc in docs)
+    assert len(seen) == len(urls) and not any("cookie" in r.headers for r in seen)
 
 
 def test_user_agent_version_matches_the_manifest(keyed, requests, module):

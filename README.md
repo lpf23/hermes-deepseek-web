@@ -11,7 +11,7 @@
   Hermes DeepSeek Web plugs [DeepSeek Search & Fetch](https://api-docs.deepseek.com/guides/search) into the `web_search` and `web_extract` tools Hermes already has.
   Search returns ranked results with model-ready summaries. Fetch returns any page as Markdown.
 
-  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.2.0</sub>
+  <sub>POWERED BY <a href="https://github.com/NousResearch/hermes-agent">HERMES AGENT</a> &nbsp;·&nbsp; COMMUNITY PLUGIN &nbsp;·&nbsp; VERSION 0.2.1</sub>
 
   <br /><br />
 
@@ -57,7 +57,7 @@ It works in the CLI, Hermes Desktop, the messaging gateway, cron jobs and subage
 hermes plugins install lpf23/hermes-deepseek-web
 ```
 
-This is a fork of [Adolanium/hermes-deepseek-web](https://github.com/Adolanium/hermes-deepseek-web), with the 0.2.0 rate-limit, retry and date fixes.
+This is a fork of [Adolanium/hermes-deepseek-web](https://github.com/Adolanium/hermes-deepseek-web), with the 0.2.0 rate-limit, retry and date fixes and the 0.2.1 search-limit and no-cookie fixes.
 
 The installer asks for `DEEPSEEK_API_KEY` unless Hermes already has it.
 
@@ -111,6 +111,7 @@ Hermes web_search / web_extract  →  api.deepseek.com (DeepSeek)  →  the resu
 
 - **What leaves your machine.** The agent's search queries and the URLs it reads go to `api.deepseek.com`. DeepSeek runs the search and fetches the pages on its own servers. See [DeepSeek's privacy policy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html).
 - **Your key.** Sent to DeepSeek as a bearer token. The plugin reads it only through Hermes. It never stores, logs or writes it, and it is never echoed back in an error.
+- **No cookies.** The plugin's HTTP client refuses every cookie, so nothing links one request to the next.
 - **Nothing else.** No files read or written, no shell commands, no background processes, no telemetry.
 
 ## Compatibility

@@ -2,7 +2,7 @@
 
 `hermes-deepseek-web` is a Hermes Agent web backend, provider name `deepseek`. It sends `web_search` to DeepSeek Search (`POST https://api.deepseek.com/v1/tools/search`) and `web_extract` to DeepSeek Fetch (`POST https://api.deepseek.com/v1/tools/fetch`, one request per URL, returning the page as Markdown).
 
-This repo (`lpf23/hermes-deepseek-web`) is a **fork** of `Adolanium/hermes-deepseek-web`. The fork's changes are the 0.2.0 rate-limit, retry and dates work and the CI setup. Keep Adolanium's credits: the copyright line in `LICENSE`, `author` and `homepage` in `plugin.yaml`, and the README's attribution. PRs go to this fork, not upstream, unless the maintainer asks.
+This repo (`lpf23/hermes-deepseek-web`) is a **fork** of `Adolanium/hermes-deepseek-web`. The fork's changes are the 0.2.0 rate-limit, retry and dates work, the 0.2.1 search-limit and cookie fixes, and the CI setup. Keep Adolanium's credits: the copyright line in `LICENSE`, `author` and `homepage` in `plugin.yaml`, and the README's attribution. PRs go to this fork, not upstream, unless the maintainer asks.
 
 Installs use `hermes plugins install lpf23/hermes-deepseek-web` (no `--ref`), so they track `main`. An installed copy moves to the newest `main` when `hermes plugins update hermes-deepseek-web` runs, or on its own if the profile turned on `plugins.auto_apply` (off by default; otherwise the gateway only checks once a day and logs that an update exists). **Treat every merge to `main` as able to reach production.**
 
@@ -43,12 +43,13 @@ HERMES_SOURCE=../hermes HERMES_PYTHON=../hermes-venv/bin/python HERMES_HOME=$(mk
 **Secrets and privacy**
 - The key is `DEEPSEEK_API_KEY`, the same one Hermes uses for DeepSeek models. It is read only through `agent.secret_scope.get_secret` (per profile). Never log it, put it in an error, or send it anywhere but `api.deepseek.com`.
 - **Secret check:** `.githooks/pre-commit` stops commits that look like they contain a secret. Git leaves it off in a new clone until you run `git config core.hooksPath .githooks` there. Never use `--no-verify` to get past it; show Lee the match instead. `.githooks/secret-patterns` and `.claude/hooks/guard.sh` hold the same patterns, so add a new key format to both.
+- Every `httpx` client is built with `**_client_options()`, whose cookie jar refuses all cookies.
 - Headers: only `Accept`, `Authorization` and `User-Agent: hermes-deepseek-web/<version>`.
 - Error text shown to the model is short, says what to do, and is capped at 300 characters (`_MESSAGE_MAX`).
 
 **Requests and billing**
 - DeepSeek bills each successful request ($0.75 per 1,000), so anything it would reject is refused locally, without a request: empty queries, queries over 128 characters (`QUERY_MAX`), and URLs that aren't http(s), have no host, carry a username or password, or exceed 8,192 characters.
-- Payloads: search `{query, count}` (count 1–50, `SEARCH_LIMIT_MAX`; `need_content` deliberately off); fetch `{url}`. Tests assert the exact body; update them with any payload change.
+- Payloads: search `{query, count}` (count 1–50, `SEARCH_LIMIT_MAX`; `_limit` turns anything that isn't a number into 5; `need_content` deliberately off); fetch `{url}`. Tests assert the exact body; update them with any payload change.
 - Fetch runs at most `CONCURRENCY` (5) requests at once: DeepSeek allows 25 a second per account but also limits each site at an unpublished rate.
 
 **Time budget and retries**

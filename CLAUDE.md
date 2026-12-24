@@ -26,7 +26,7 @@ They need **Python 3.14** (Hermes's core dependencies require it) and a Hermes A
 ```sh
 # Once: Hermes at a pinned ref, installed from its lockfile (as CI does)
 git clone https://github.com/NousResearch/hermes-agent.git ../hermes
-cd ../hermes && git checkout 3158e0779add50282a6fa69e16e4eb2a26a9a623   # v1.0.4
+cd ../hermes && git checkout 064c0c9df2d1df27a813b5978bcd11fd757dcb2d   # v1.1.0
 UV_PROJECT_ENVIRONMENT=../hermes-venv uv sync --frozen --group dev --python 3.14
 cd -
 
@@ -35,8 +35,8 @@ HERMES_SOURCE=../hermes HERMES_PYTHON=../hermes-venv/bin/python HERMES_HOME=$(mk
 (cd ../hermes && ../hermes-venv/bin/python -m hermes_cli.main plugins validate "$OLDPWD" --install-deps)
 ```
 
-- CI (`.github/workflows/tests.yml`) runs both commands against Hermes **v0.21.6** (the `requires_hermes` floor) and **v1.0.4** (the version in production). Both must pass. Plain pip can't resolve Hermes v1.0+; use `uv sync --frozen`.
-- On v1.0.4 the validator warns about the private `tools.context.is_interrupted` import. It fails safe (if the import goes, only fast `/stop` is lost), and Hermes's own bundled web backends use it too. Leave it unless the maintainer decides otherwise.
+- CI (`.github/workflows/tests.yml`) runs both commands against Hermes **v0.21.6** (the `requires_hermes` floor) and **v1.1.0** (the version in production). Both must pass. Plain pip can't resolve Hermes v1.0+; use `uv sync --frozen`.
+- On v1.1.0 the validator warns about the private `tools.context.is_interrupted` import. It fails safe (if the import goes, only fast `/stop` is lost), and Hermes's own bundled web backends use it too. Leave it unless the maintainer decides otherwise.
 
 ## Rules for changes
 
